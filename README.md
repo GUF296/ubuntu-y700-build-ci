@@ -95,6 +95,8 @@ The public test image enables SSH and uses a shared initial local test credentia
 
 The new image contains no SSH host keys. Each installation generates persistent keys before either OpenSSH activation route may start. A reinstall of a sealed image has a new identity; compare its public host-key fingerprint at the device console before accepting a changed client host-key entry. Cloning an already-booted filesystem also clones its identity; redistribute only the sealed image. The rootfs profile must provide OpenSSH server/client and Python 3.
 
+Only when this workflow supplies its dedicated shared test credential, the default user's SSH password is unavailable while the image's initial credential is unchanged. Use the local desktop/console to run `passwd` and choose a new, unique password. Normal SSH password login then works immediately; no restart or extra enable step is required. SSH public keys, the local login and sudo are unaffected. This does not prevent a privileged administrator from deliberately reusing that password later. The seal checks Ubuntu's stock sshd and PAM policy; an unsupported vendor change or SSH configuration override stops a shared-test build. Normal local builds with an operator-provided credential and builds without the dedicated test credential are not opted in.
+
 ## Boot Config
 
 Optional override example:

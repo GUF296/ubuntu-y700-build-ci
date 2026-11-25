@@ -39,6 +39,28 @@ class Evidence(unittest.TestCase):
             checks.write_text("".join(mod.digest(p)+"  "+p.name+"\n" for p in (evidence,manifest,info))+
                               "a"*64+"  candidate-rootfs.img.7z\n")
             self.assertEqual(mod.bind(evidence,checks,"candidate-rootfs.img.7z")["archive_sha256"],"a"*64)
+            self.assertEqual(good["schema"],"tb321fu.ssh-image/v1")
+            self.assertNotIn(mod.SHARED_FIELD,good)
+            from unittest.mock import patch
+            marker=mod.SHARED_SEAL+"=yes\n"
+            info.write_text(policy+marker)
+            with patch.object(mod,"shared_test_capture",return_value=mod.SHARED_RESULT.copy()):
+                guarded=mod.capture(image,manifest,info,raw)
+            self.assertEqual(guarded["schema"],"tb321fu.ssh-image/v2")
+            def note(data):
+                evidence.write_text(json.dumps(data))
+                checks.write_text("".join(mod.digest(p)+"  "+p.name+"\n" for p in (evidence,manifest,info))+
+                                  "a"*64+"  candidate-rootfs.img.7z\n")
+                return mod.bind(evidence,checks,"candidate-rootfs.img.7z")
+            self.assertEqual(note(guarded)[mod.SHARED_FIELD],mod.SHARED_RESULT)
+            for invalid in (good,guarded|{"schema":good["schema"]},
+                            guarded|{mod.SHARED_FIELD:mod.SHARED_RESULT|{"sealed":1}},
+                            guarded|{"extra":"unapproved"}):
+                with self.assertRaises(ValueError):note(invalid)
+            info.write_text(policy)
+            with self.assertRaises(ValueError):note(guarded)
+            info.write_text(policy+marker+marker)
+            with self.assertRaises(ValueError):note(guarded)
             info.write_text(policy.replace("generated-on-device","not-sealed"))
             with self.assertRaises(ValueError): mod.capture(image,manifest,info,raw)
             info.write_text(policy); (directory/"ssh_host_dummy_key").touch(); make()

@@ -228,6 +228,7 @@ jobs:
           bash scripts/ci/test-system-payload-policy.sh
           python3 -IB scripts/ci/test-ssh-host-identity.py
           python3 -IB scripts/ci/test-ssh-image-evidence.py
+          python3 -IB scripts/ci/test-ssh-test-credential.py
           python3 -IB scripts/ci/test-ssh-policy-probe.py
           sudo -n python3 -IB scripts/ci/test-stock-tls-identity.py
           bash scripts/ci/test-audio-route-lifecycle.sh
@@ -561,6 +562,12 @@ jobs:
           ROOT_PASSWORD_HASH: ${{ secrets.ROOT_PASSWORD_HASH }}
         run: |
           set -euo pipefail
+          # Only this workflow binding represents the shared test credential.
+          # Normal local builds supply their own password and do not opt into this policy.
+          test_ssh_guard=0
+          if [ -n "${DEFAULT_USER_PASSWORD_HASH:-}" ] && [ "$DEFAULT_USER_PASSWORD_HASH" != '!' ]; then
+            test_ssh_guard=1
+          fi
           sensor_deb_dir="${SENSOR_DEB_DIR:-}"
           haptics_deb_dir="${HAPTICS_DEB_DIR:-}"
           if [ -n "${VERIFIED_KERNEL_BUNDLE_DIR:-}" ]; then
@@ -579,7 +586,7 @@ jobs:
             fi
           fi
           sudo --preserve-env=OUTPUT_PREFIX,DISTRO,ARCH,MIRROR,DEBOOTSTRAP_VARIANT,RESOLV_CONF_CONTENT,APT_HTTP_PROXY,APT_HTTPS_PROXY,http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY,APT_SOURCES_LIST,ROOTFS_IMAGE_SIZE,ROOTFS_UUID,ROOTFS_LABEL,ROOTFS_PARTLABEL,HOSTNAME_NAME,DEFAULT_USER_NAME,DEFAULT_USER_PASSWORD_HASH,DEFAULT_USER_AUTHORIZED_KEYS,ROOT_PASSWORD_MODE,ROOT_PASSWORD_HASH,USER_SUDO_MODE,SDDM_AUTOLOGIN,SDDM_AUTOLOGIN_SESSION,TZ_REGION,LOCALES,LANG_NAME,PACKAGE_LIST,DESKTOP_ENV,OVERLAY_ARCHIVE,OVERLAY_ARCHIVE_SHA256,DEB_ARCHIVE,DEB_ARCHIVE_SHA256,DEB_DIR,SENSOR_DEB_ARCHIVE,SENSOR_DEB_ARCHIVE_SHA256,SENSOR_DEB_DIR,HAPTICS_DEB_ARCHIVE,HAPTICS_DEB_ARCHIVE_SHA256,HAPTICS_DEB_DIR,CAMERA_STACK_DEB_DIR,BUILD_TB321FU_GPU_SENSOR,TB321FU_GPU_SENSOR_SOURCE_DIR,TB321FU_GPU_SENSOR_BUILD_JOBS,INSTALL_GNOME_SNAPSHOT,INSTALL_FIREFOX,INSTALL_FCITX5_CHINESE,FCITX5_CHINESE_PACKAGES,DISABLE_SNAPD,APPLY_Y700_FIRMWARE_FIXES,APPLY_Y700_AUDIO_POLICY_FIXES,CLEAN_APT_CACHE,COMPRESS,CHUNK_SIZE,KEEP_RAW_IMAGE \
-            env OUTPUT_DIR="$OUTPUT_DIR_ROOTFS" SENSOR_DEB_DIR="$sensor_deb_dir" HAPTICS_DEB_DIR="$haptics_deb_dir" CAMERA_STACK_DEB_DIR="${TB321FU_CAMERA_STACK_DEB_DIR:-}" \
+            env TB321FU_SHARED_TEST_SSH_GUARD="$test_ssh_guard" OUTPUT_DIR="$OUTPUT_DIR_ROOTFS" SENSOR_DEB_DIR="$sensor_deb_dir" HAPTICS_DEB_DIR="$haptics_deb_dir" CAMERA_STACK_DEB_DIR="${TB321FU_CAMERA_STACK_DEB_DIR:-}" \
               CAMERA_STACK_DEB_EXPECTED_SHA256="${TB321FU_VERIFIED_CAMERA_DEB_SHA256:-}" bash scripts/ci/build-rootfs-image.sh
           sudo chown -R "$USER:$USER" out
 

@@ -107,6 +107,12 @@ ROOTFS_PARTLABEL=${ROOTFS_PARTLABEL:-userdata}
 HOSTNAME_NAME=${HOSTNAME_NAME:-y700}
 DEFAULT_USER_NAME=${DEFAULT_USER_NAME:-y700}
 DEFAULT_USER_PASSWORD_HASH=${DEFAULT_USER_PASSWORD_HASH:-!}
+TB321FU_SHARED_TEST_SSH_GUARD=${TB321FU_SHARED_TEST_SSH_GUARD:-0}
+case "$TB321FU_SHARED_TEST_SSH_GUARD" in
+  0) ;;
+  1) [ "$DEFAULT_USER_PASSWORD_HASH" != '!' ] || ci_die 'shared test SSH guard requires an assigned credential' ;;
+  *) ci_die 'invalid shared test SSH guard setting' ;;
+esac
 DEFAULT_USER_AUTHORIZED_KEYS=${DEFAULT_USER_AUTHORIZED_KEYS:-}
 ROOT_PASSWORD_MODE=${ROOT_PASSWORD_MODE:-locked}
 ROOT_PASSWORD_HASH=${ROOT_PASSWORD_HASH:-}
@@ -1520,6 +1526,14 @@ chroot "$rootfs_dir" env -i \
   CLEAN_APT_CACHE="$CLEAN_APT_CACHE" \
   bash /root/ci-provision.sh
 
+# Chroot provisioning has just installed the exact initial credential. Take
+# the baseline now, before any optional overlay; never reseed at boot/upgrade.
+if [ "$TB321FU_SHARED_TEST_SSH_GUARD" = 1 ]; then
+  install -m 0755 "$SCRIPT_DIR/ssh-test-credential.py" "$rootfs_dir/usr/libexec/tb321fu-ssh-test-credential.py"
+  LC_ALL=C chroot "$rootfs_dir" /usr/libexec/tb321fu-ssh-test-credential.py install "$DEFAULT_USER_NAME" ||
+    ci_die 'could not install the dedicated shared-test SSH policy'
+fi
+
 device_payload_snapshot="$work_dir/local-device-payload-before-overlay.tsv"
 ci_snapshot_local_deb_payload \
   "$rootfs_dir" "$rootfs_dir/var/tmp/ci-debs" \
@@ -1658,6 +1672,26 @@ printf '%s\n' 'ssh_host_identity=generated-on-device' >> "$build_info"
 # key. Do not append partial policy rows if either account fails validation.
 ssh_policy=$(bash "$SCRIPT_DIR/ssh-policy-probe.sh" "$rootfs_dir" "$DEFAULT_USER_NAME")
 printf '%s\n' "$ssh_policy" | tee -a "$build_info"
+if [ "$TB321FU_SHARED_TEST_SSH_GUARD" = 1 ]; then
+  cmp -s -- "$SCRIPT_DIR/ssh-test-credential.py" "$rootfs_dir/usr/libexec/tb321fu-ssh-test-credential.py" &&
+    [ ! -L "$rootfs_dir/usr/libexec/tb321fu-ssh-test-credential.py" ] &&
+    [ "$(stat -c '%u:%g:%a:%h' -- "$rootfs_dir/usr/libexec/tb321fu-ssh-test-credential.py")" = 0:0:755:1 ] ||
+    ci_die 'shared-test SSH helper changed after provisioning'
+  LC_ALL=C chroot "$rootfs_dir" /usr/libexec/tb321fu-ssh-test-credential.py seal "$DEFAULT_USER_NAME" ||
+    ci_die 'shared-test SSH PAM policy or initial credential state differs at seal'
+  LC_ALL=C chroot "$rootfs_dir" /usr/sbin/sshd -G |
+    awk '$1=="usepam" {n++; ok=($2=="yes" && NF==2)}
+         $1=="pamservicename" {m++; service=($2=="sshd" && NF==2)}
+         END {exit !(n==1 && ok && m==1 && service)}' ||
+    ci_die 'shared-test SSH guard requires effective UsePAM yes and PAMServiceName sshd'
+  for required in "passwordauthentication=yes" "pubkeyauthentication=yes" "kbdinteractiveauthentication=no" "authenticationmethods=any"; do
+    grep -Fqx -- "ssh_policy[$DEFAULT_USER_NAME].$required" <<<"$ssh_policy" ||
+      ci_die 'shared-test SSH methods differ from the tested profile'
+  done
+  # This record attests the validation above, not an unrelated sshd -T flag.
+  # Never record any password, shadow value or state-file contents.
+  printf '%s\n' 'shared_test_ssh_pam_guard_sealed=yes' >> "$build_info"
+fi
 
 rm -f \
   "$rootfs_dir/BUILD-INFO.txt" \
