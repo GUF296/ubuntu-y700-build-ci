@@ -2,6 +2,7 @@
 """Read-only plan and CI-only provisioning boundaries; never invoke real APT."""
 import importlib.util
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -54,6 +55,20 @@ class PreparationTests(unittest.TestCase):
         self.assertNotIn('--allow-downgrades', source)
         self.assertNotIn('--allow-unauthenticated', source)
         self.assertNotIn('apt-key', source)
+
+    def test_camera_job_reserves_build_time_after_slow_snapshot(self):
+        installer = (HERE / 'install-libcamera-build-environment.sh').read_text()
+        workflow = (HERE.parents[1] / '.github/workflows/build-rootfs-and-grub.yml').read_text()
+        camera = workflow.split('\n  camera-producer:\n', 1)[1].split('\n  build:\n', 1)[0]
+        job, = re.findall(r'^    timeout-minutes: ([0-9]+)$', camera, re.M)
+        update, install = re.findall(
+            r'^timeout --signal=KILL ([0-9]+)m "\$\{apt\[@\]\}" (update|install)\b', installer, re.M)
+        self.assertEqual((update[1], install[1]), ('update', 'install'))
+        # A slow but progressing 294 MB transaction exceeded 25 minutes.
+        self.assertGreaterEqual(int(install[0]), 60)
+        self.assertGreaterEqual(int(job) - int(update[0]) - int(install[0]), 25)
+        self.assertIn('Acquire::Retries=2', installer)
+        self.assertIn('Acquire::https::Timeout=30', installer)
 
     def test_snapshot_and_container_boundaries(self):
         installer = (HERE / 'install-libcamera-build-environment.sh').read_text()

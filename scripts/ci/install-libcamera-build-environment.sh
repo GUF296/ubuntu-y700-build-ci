@@ -53,7 +53,7 @@ apt=(apt-get -o Dir::Etc::sourcelist=/dev/null
 timeout --signal=KILL 15m "${apt[@]}" update
 # Generic compiler/binutils links, curl for optional HTTPS input, and dpkg-deb
 # compression helpers come from the same signed snapshot as the locked payload.
-timeout --signal=KILL 25m "${apt[@]}" install -y --no-remove --no-install-recommends -- \
+timeout --signal=KILL 60m "${apt[@]}" install -y --no-remove --no-install-recommends -- \
   "${packages[@]}" gcc g++ gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
   binutils curl ca-certificates xz-utils zstd
 script_dir="$GITHUB_WORKSPACE/scripts/ci"

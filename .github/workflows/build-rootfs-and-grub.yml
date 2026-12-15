@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 65
+    timeout-minutes: 100
     outputs:
       artifact_id: ${{ steps.upload_camera.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload_camera.outputs.artifact-digest }}
