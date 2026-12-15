@@ -1,7 +1,7 @@
 # TB321FU SPA libcamera producer provenance
 
-This directory is the minimal source and public-header closure needed to build
-`libspa-libcamera.so`. The authoritative patched implementation remains the
+This directory contains the SPA companion sources for `libspa-libcamera.so`.
+The authoritative patched implementation remains the
 sibling file `../libcamera-source.cpp.clean-minimal-daily`; the package builder
 copies that exact file into a private verified snapshot before compilation.
 
@@ -15,19 +15,28 @@ source archive:
   content-addressed successful producer snapshot identified by the archive hash
   above, imported with their original SPDX headers intact
 
-The public libcamera headers come from the 2026-07-14 reconstruction of the
-tested camera source:
+The historical public libcamera headers were reconstructed on 2026-07-14
+from the tested camera source:
 
 - libcamera base commit: `2985ca6ac024ff89a077f088de49f7a69ab40d37`
 - tracked patch SHA-256: `25cd4f1f69f1b4ab084c3be283186aa5e51b99ddd52824a35d8b21deda9e74e1`
 - changed-files archive SHA-256: `f13e891d31b033ecebaa65b81bab45378f86c8761f2fac34b578579f8902cd12`
 - installed public API version: `0.7.1`
 
-Only the SPA plugin is rebuilt. The package builder links against and retains
-the tested overlay runtime libraries byte-for-byte:
+These hashes identify the original June overlay libraries, not the current
+package's link inputs:
 
 - `libcamera.so.0.7.1`: `67caad74463f5885d0e03c1d9746216a3d6f78c125ca71805c5ebf584602c1ef`
 - `libcamera-base.so.0.7.1`: `c50d02b3a0337915837736cdc3606d034f99e558802659f310d3f64c4a4f62ba`
+
+`scripts/ci/build-tb321fu-camera-stack-deb.sh` first builds the paired
+libcamera runtime from `../libcamera-producer` using
+`build-tb321fu-libcamera-runtime.py`. It passes that build's staged headers
+and libraries to Meson via `libcamera_staging` for both SPA builds. The
+package includes the rebuilt runtime and SPA plugin; see its build report
+for the exact runtime manifest, build options and artifact hashes. The
+signed software IPA still runs in a separate process by build policy
+(`-Dipa-force-isolation=true`).
 
 `SOURCE-MANIFEST.tsv` is the closed-world path/type/mode/size/content contract
 for this directory. `TOOLCHAIN.tsv` locks every build tool and package used by

@@ -22,6 +22,19 @@ MAX_PATH_DEPTH = 16
 MAX_LINK_LENGTH = 240
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PLUGIN_PATH = "usr/lib/aarch64-linux-gnu/spa-0.2/libcamera/libspa-libcamera.so"
+USER_UNITS = "etc/systemd/user/"
+IPA_POLICY = USER_UNITS + "pipewire.service.d/50-y700-libcamera-ipa.conf"
+IPA_PATHS = {
+    USER_UNITS + service + ".service.d/60-y700-libcamera-paths.conf"
+    for service in ("pipewire", "wireplumber")
+}
+IPA_ENV = (
+    b"[Service]",
+    b"Environment=LD_LIBRARY_PATH=/opt/libcamera-y700/lib/aarch64-linux-gnu:/opt/libcamera-y700/lib",
+    b"Environment=LIBCAMERA_IPA_PROXY_PATH=/opt/libcamera-y700/libexec/libcamera",
+    b"Environment=LIBCAMERA_IPA_MODULE_PATH=/opt/libcamera-y700/lib/aarch64-linux-gnu/libcamera/ipa",
+    b"Environment=LIBCAMERA_IPA_CONFIG_PATH=/opt/libcamera-y700/share/libcamera/ipa",
+)
 
 
 class ContractError(RuntimeError):
@@ -68,7 +81,7 @@ def validate_link_target(value: str, name: str) -> None:
 
 
 def fingerprint_regular(
-    path: pathlib.Path, metadata: os.stat_result | None = None
+    path: pathlib.Path, metadata: os.stat_result | None = None, *, camera_unit: str | None = None
 ) -> tuple[int, int, str]:
     before = metadata or path.lstat()
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
@@ -82,14 +95,33 @@ def fingerprint_regular(
         if stat_identity(opened) != stat_identity(before) or not stat.S_ISREG(opened.st_mode):
             fail(f"overlay member changed while opening: {path}")
         digest = hashlib.sha256()
+        unit = bytearray()
         while chunk := os.read(fd, 1 << 20):
             digest.update(chunk)
+            if camera_unit is not None:
+                if len(unit) + len(chunk) > 4096:
+                    fail(f"oversized camera drop-in: {camera_unit}")
+                unit.extend(chunk)
+        if camera_unit is not None:
+            verify_camera_unit(camera_unit, bytes(unit))
         after = os.fstat(fd)
         if stat_identity(after) != stat_identity(opened):
             fail(f"overlay member changed while hashing: {path}")
     finally:
         os.close(fd)
     return stat.S_IMODE(before.st_mode), before.st_size, digest.hexdigest()
+
+
+def verify_camera_unit(name: str, data: bytes) -> None:
+    # Closed profile, not a general systemd parser. Forced IPA uses clone3
+    # directly: even a user/net allow-list can prevent worker creation.
+    if b"\0" in data or b"\r" in data or b"\\" in data:
+        fail(f"unsupported camera drop-in syntax: {name}")
+    lines = (line.strip(b" \t") for line in data.split(b"\n"))
+    active = tuple(line for line in lines if line and not line.startswith((b"#", b";")))
+    expected = (b"[Service]", b"RestrictNamespaces=no") if name == IPA_POLICY else IPA_ENV
+    if active != expected:
+        fail(f"incompatible isolated camera IPA drop-in: {name}")
 
 
 Record = tuple[str, int, int, str, str]
@@ -174,7 +206,7 @@ def validate_root(path: pathlib.Path) -> pathlib.Path:
     return absolute
 
 
-def inspect_tree(root: pathlib.Path) -> tuple[dict[str, Record], int]:
+def inspect_tree(root: pathlib.Path, *, check_units: bool = False) -> tuple[dict[str, Record], int]:
     records: dict[str, Record] = {}
     total_size = 0
     stack = [root]
@@ -196,7 +228,8 @@ def inspect_tree(root: pathlib.Path) -> tuple[dict[str, Record], int]:
                 record: Record = ("directory", mode, 0, "-", "-")
                 stack.append(path)
             elif stat.S_ISREG(metadata.st_mode):
-                mode, size, digest = fingerprint_regular(path, metadata)
+                unit = name if check_units and name.startswith(USER_UNITS) else None
+                mode, size, digest = fingerprint_regular(path, metadata, camera_unit=unit)
                 total_size += size
                 if total_size > MAX_TOTAL_SIZE:
                     fail("overlay tree aggregate size limit exceeded")
@@ -252,7 +285,10 @@ def verify(root: pathlib.Path, manifest: pathlib.Path, replacement_plugin: pathl
         expected.update(runtime_override_records(expected, replacement_runtime))
     if replacement_plugin is not None:
         expected[PLUGIN_PATH] = plugin_override_record(replacement_plugin)
-    actual, total_size = inspect_tree(checked_root)
+    units = {name for name, row in expected.items() if name.startswith(USER_UNITS) and row[0] != "directory"}
+    if units != IPA_PATHS | {IPA_POLICY} or any(expected[name][:2] != ("file", 0o644) for name in units):
+        fail("unexpected camera user service drop-in set or mode")
+    actual, total_size = inspect_tree(checked_root, check_units=True)
     if expected.keys() != actual.keys():
         missing = sorted(expected.keys() - actual.keys())
         extra = sorted(actual.keys() - expected.keys())

@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 
@@ -71,6 +72,12 @@ def main() -> int:
         config.parent.mkdir(parents=True, mode=0o755)
         config.write_bytes(b"camera=tb321fu\n")
         config.chmod(0o644)
+        source = SCRIPT_DIR.parents[1] / "source/tb321fu-camera-rootfs-overlay/rootfs-overlay"
+        for name in module.IPA_PATHS | {module.IPA_POLICY}:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name, target)
+            target.chmod(0o644)
         library = root / "opt/lib/libcamera.so.1"
         library.parent.mkdir(parents=True, mode=0o755)
         library.write_bytes(b"camera-library\n")
@@ -81,6 +88,43 @@ def main() -> int:
         manifest = base / "OVERLAY-MANIFEST.tsv"
         write_manifest(root, manifest)
 
+        module.verify(root, manifest, None)
+
+        # Recompute the manifest for each regression: a checksum mismatch
+        # alone would not prove the compatibility contract is enforced.
+        policy = root / module.IPA_POLICY
+        good = policy.read_bytes()
+        for bad in (
+            b"[Service]\nRestrictNamespaces=user net\n",
+            b"[Unit]\nRestrictNamespaces=no\n",
+            b"[Service]\n# RestrictNamespaces=no\n",
+            good + b"RestrictNamespaces=no\n",
+            good + b"RestrictNamespaces=yes\n",
+            b"[Service]\nRestrictNamespaces=\\\nno\n",
+            good + b"\0",
+            good + b"#" * 4096,
+        ):
+            policy.write_bytes(bad)
+            write_manifest(root, manifest)
+            expect_failure(module, "remapped IPA policy", lambda: module.verify(root, manifest, None))
+        policy.unlink()
+        write_manifest(root, manifest)
+        expect_failure(module, "absent IPA policy", lambda: module.verify(root, manifest, None))
+        policy.write_bytes(good)
+        policy.chmod(0o644)
+        for name in module.IPA_PATHS:
+            target = root / name
+            original = target.read_bytes()
+            target.write_bytes(original + b"RestrictNamespaces=user net\n")
+            write_manifest(root, manifest)
+            expect_failure(module, "conflicting paths unit", lambda: module.verify(root, manifest, None))
+            target.write_bytes(original)
+        later = policy.with_name("90-later.conf")
+        later.write_bytes(b"[Service]\nRestrictNamespaces=yes\n")
+        write_manifest(root, manifest)
+        expect_failure(module, "later drop-in", lambda: module.verify(root, manifest, None))
+        later.unlink()
+        write_manifest(root, manifest)
         module.verify(root, manifest, None)
 
         extra = root / "extra"
